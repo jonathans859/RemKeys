@@ -210,6 +210,23 @@ struct ContentView: View {
             }
             .accessibilityHint("The Windows PC's address: its Tailscale IP, or a local one if both machines are on the same network")
 
+            // The link has no crypto of its own; Tailscale is what protects
+            // it. A plain address is allowed on purpose, but not silently.
+            // Plain text in the list, right under the field, so VoiceOver
+            // reaches it by the next swipe and the words carry the warning
+            // without relying on the icon's colour.
+            if !TailscaleHost.isLikelyTailscale(settings.targetHost) {
+                Label {
+                    Text("Not a Tailscale address: keystrokes, passwords included, cross the network unencrypted. Use it only on a network you trust.")
+                        .font(.footnote)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+            }
+
             LabeledContent("Port") {
                 TextField("5391", value: Binding(
                     get: { settings.targetPort },

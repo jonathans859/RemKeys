@@ -447,6 +447,12 @@ explanation for every control printed next to it.
 - **The address field is labelled "IP address", not "Tailscale address"** (same on
   macOS). Nothing in the app requires Tailscale, and the old label read as a
   requirement.
+- **A non-Tailscale address gets one caution line** under the field: the link has
+  no crypto of its own, so keystrokes, passwords included, cross a plain network
+  unencrypted. `TailscaleHost.isLikelyTailscale` decides (100.64/10,
+  fd7a:115c:a1e0::/48, `*.ts.net`, and single-label names, which on Apple devices
+  are almost always MagicDNS). `NSLocalNetworkUsageDescription` explains the
+  system's local-network prompt.
 - **Settings rows do not explain themselves.** Teaching text lives in two opt-in
   places: the info sheet, which describes the settings *as currently set*, and each
   control's VoiceOver hint, which costs a sighted user no screen space. Exactly one

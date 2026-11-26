@@ -91,6 +91,9 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
+        # Shown in the system's local-network prompt the first time a session
+        # targets a LAN address; without it the prompt explains nothing.
+        NSLocalNetworkUsageDescription: "RemKeys connects to the Windows PC at the address you enter, which can be on your local network, to send it your keystrokes."
 
 schemes:
   KeyBridge-iOS:
