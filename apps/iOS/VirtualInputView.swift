@@ -164,6 +164,9 @@ struct VirtualInputView: View {
             .accessibilityElement()
             .accessibilityLabel("Pad")
             .accessibilityValue(currentPage?.displayTitle ?? "No pads")
+            // Voice Control matches what is *visible*, and that is the pad's
+            // title, not "Pad". Title first: it is the name Voice Control shows.
+            .accessibilityInputLabels([currentPage?.displayTitle ?? "No pads", "Pad"])
             .accessibilityHint("Chooses which pad of keys is shown. Pads and the pad's gestures are set up in Settings.")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { stepPage(by: 1) }
