@@ -3,9 +3,11 @@ import UIKit
 import BridgeCore
 
 /// The direct-touch key pad: VoiceOver's slow gesture round-trip removed from
-/// the send path entirely. The pad is ONE accessibility element — the rest of
-/// the tab stays ordinary VoiceOver territory, so explore by touch and
-/// flicking between elements keep working. Inside the pad's frame, touches
+/// the send path entirely. Under VoiceOver the pad is ONE accessibility
+/// element — the rest of the tab stays ordinary VoiceOver territory, so
+/// explore by touch and flicking between elements keep working. Without
+/// VoiceOver each key is its own element, for Switch Control, Voice Control
+/// and Full Keyboard Access (`applyAccessibilityMode`). Inside the pad's frame, touches
 /// pass straight through to the app with no activation step (instant direct
 /// interaction, piano-app style — field-chosen over `.requiresActivation`).
 ///
@@ -124,6 +126,23 @@ private enum PadTarget: Equatable {
     case gap
 }
 
+/// One key as its own accessibility element, for everything that is not
+/// VoiceOver (see `applyAccessibilityMode`). Activating it is a short press.
+private final class PadKeyElement: UIAccessibilityElement {
+    let keyID: UUID
+    var onActivate: (() -> Void)?
+
+    init(container: Any, keyID: UUID) {
+        self.keyID = keyID
+        super.init(accessibilityContainer: container)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        onActivate?()
+        return true
+    }
+}
+
 final class KeyPadUIView: UIView {
     var onPageStep: ((Int) -> Void)?
     var onSetLatched: ((UInt16, Bool) -> Void)?
@@ -193,6 +212,8 @@ final class KeyPadUIView: UIView {
     }
 
     private var keyLabels: [UUID: UILabel] = [:]
+    /// Per-key elements, in reading order. Exposed only while VoiceOver is off.
+    private var keyElements: [PadKeyElement] = []
     private var gapViews: [UIView] = []
     /// The size the zones were last computed for: a change means the finger is
     /// no longer over what it thought it was.
@@ -241,7 +262,6 @@ final class KeyPadUIView: UIView {
         layer.cornerRadius = 12
         isMultipleTouchEnabled = true
 
-        isAccessibilityElement = true
         accessibilityLabel = "Key pad"
         // Instant pass-through (field-requested, 2026-07-19): touching the
         // pad is direct interaction immediately — no activation step.
@@ -250,10 +270,17 @@ final class KeyPadUIView: UIView {
         accessibilityTraits = .allowsDirectInteraction
         accessibilityDirectTouchOptions = [.silentOnTouch]
         updateAccessibilityHint()
+        applyAccessibilityMode()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(voiceOverStatusChanged),
+            name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil
+        )
 
         // Borders are CGColors, which are resolved once and don't follow
-        // light/dark mode on their own.
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: KeyPadUIView, _) in
+        // light/dark mode on their own; the label size follows Dynamic Type.
+        registerForTraitChanges(
+            [UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]
+        ) { (view: KeyPadUIView, _) in
             view.refreshLabels()
         }
 
@@ -339,6 +366,41 @@ final class KeyPadUIView: UIView {
         accessibilityHint = hint
     }
 
+    /// **VoiceOver gets one direct-touch element; everything else gets the
+    /// keys.** Direct touch is a VoiceOver feature: Switch Control, Voice
+    /// Control and Full Keyboard Access see the pad as a single element and
+    /// can only "tap" its centre. They don't need it to be one element, since
+    /// explore-by-touch is VoiceOver's alone, so while VoiceOver is off each
+    /// key is its own button at its own frame. iOS has no public way to ask
+    /// whether Voice Control or Full Keyboard Access is on, so the switch is
+    /// VoiceOver itself. A plain touch user is unaffected either way: touches
+    /// never go through accessibility elements.
+    private func applyAccessibilityMode() {
+        if UIAccessibility.isVoiceOverRunning {
+            isAccessibilityElement = true
+            accessibilityElements = nil
+        } else {
+            isAccessibilityElement = false
+            accessibilityElements = keyElements
+        }
+    }
+
+    @objc private func voiceOverStatusChanged() {
+        // A press in flight was started under the other model.
+        abortPress()
+        applyAccessibilityMode()
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+    }
+
+    /// A key activated from Switch Control, Voice Control or Full Keyboard
+    /// Access: the same short press a lift would make. No hold — those inputs
+    /// have no "finger still down" to measure.
+    private func activateKey(id: UUID) {
+        guard let placed = pad?.keys.first(where: { $0.id == id }) else { return }
+        abortPress()
+        shortPress(placed.key)
+    }
+
     /// A pad taken out of the window (tab switched away, sheet covering it)
     /// must not leave a key down on the PC.
     override func willMove(toWindow newWindow: UIWindow?) {
@@ -346,8 +408,8 @@ final class KeyPadUIView: UIView {
         if newWindow == nil { abortPress() }
     }
 
-    // MARK: Building (the drawn keys are a touch-user convenience; VoiceOver
-    // only ever sees the pad as one element)
+    // MARK: Building (VoiceOver sees the pad as one element; other assistive
+    // tech gets one element per key)
 
     func setPads(_ newPads: [Pad], index: Int) {
         pads = newPads
@@ -370,6 +432,7 @@ final class KeyPadUIView: UIView {
         for label in keyLabels.values { label.removeFromSuperview() }
         for gap in gapViews { gap.removeFromSuperview() }
         keyLabels = [:]
+        keyElements = []
         gapViews = []
 
         if let pad {
@@ -398,7 +461,27 @@ final class KeyPadUIView: UIView {
                 addSubview(label)
                 keyLabels[placed.id] = label
             }
+            // Reading order: by top-left cell, row first.
+            let ordered = pad.keys.sorted { ($0.row, $0.column) < ($1.row, $1.column) }
+            keyElements = ordered.map { placed in
+                let element = PadKeyElement(container: self, keyID: placed.id)
+                let key = placed.key
+                // The visible name is the label (Voice Control matches what is
+                // on screen); the spoken form is a second thing to say.
+                element.accessibilityLabel = key.label
+                var inputLabels = [key.label]
+                if key.spokenLabel != key.label { inputLabels.append(key.spokenLabel) }
+                element.accessibilityUserInputLabels = inputLabels
+                element.accessibilityTraits = .button
+                if key.togglesModifier {
+                    element.accessibilityHint = "Turns the modifier on or off. It is held around the next key sent."
+                }
+                let id = placed.id
+                element.onActivate = { [weak self] in self?.activateKey(id: id) }
+                return element
+            }
         }
+        applyAccessibilityMode()
         setNeedsLayout()
         if announce, let pad { self.announce(pad.displayTitle) }
     }
@@ -441,11 +524,25 @@ final class KeyPadUIView: UIView {
                 ? downOutline
                 : (on ? (colour ?? accent).cgColor : outline)
         }
+        for element in keyElements {
+            guard let key = pad.keys.first(where: { $0.id == element.keyID })?.key else { continue }
+            element.accessibilityValue = key.togglesModifier
+                ? (latchedKeys.contains(key.vk) ? "On" : "Off")
+                : nil
+        }
     }
 
+    /// Sized from the zone, then scaled with Dynamic Type, up to what the zone
+    /// can hold: a quarter-height label is the default, and a bigger text
+    /// setting may take it to almost half the row. Long names still shrink to
+    /// fit (`adjustsFontSizeToFitWidth`), so scaling never hides a key's name.
     private var labelPointSize: CGFloat {
         guard let pad, bounds.height > 0 else { return 15 }
-        return min(max(bounds.height / CGFloat(pad.rows) * 0.28, 11), 22)
+        let rowHeight = bounds.height / CGFloat(pad.rows)
+        let base = min(max(rowHeight * 0.28, 11), 22)
+        let scaled = UIFontMetrics(forTextStyle: .body)
+            .scaledValue(for: base, compatibleWith: traitCollection)
+        return min(scaled, max(base, rowHeight * 0.45))
     }
 
     override var intrinsicContentSize: CGSize {
@@ -481,11 +578,17 @@ final class KeyPadUIView: UIView {
         for gap in gapViews {
             gap.frame = cellFrame(row: gap.tag / pad.columns, column: gap.tag % pad.columns, in: pad)
         }
+        var frames: [UUID: CGRect] = [:]
         for placed in pad.keys {
-            keyLabels[placed.id]?.frame = cellFrame(
+            let frame = cellFrame(
                 row: placed.row, column: placed.column,
                 columnSpan: placed.columnSpan, rowSpan: placed.rowSpan, in: pad
             )
+            keyLabels[placed.id]?.frame = frame
+            frames[placed.id] = frame
+        }
+        for element in keyElements {
+            element.accessibilityFrameInContainerSpace = frames[element.keyID] ?? .zero
         }
         refreshLabels()
     }

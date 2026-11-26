@@ -316,6 +316,15 @@ covered by `PadStoreTests` with a two-device fake:
   under the finger (interrupting + haptic tick), lift sends it, lift on a modifier
   toggles it, a gap is silent and sends nothing, an extra finger mid-drag aborts.
   Multi-finger gestures are configurable — see "Pad gestures" above.
+- **Without VoiceOver, every key is its own accessibility element** (a button at
+  its own frame, label = the visible name, the spoken form as a second Voice
+  Control input label, On/Off value for modifiers). Switch Control, Voice Control
+  and Full Keyboard Access can't use direct touch and could otherwise reach only
+  the pad's centre. Activation is a short press, never a hold. iOS can't report
+  Voice Control or Full Keyboard Access, so VoiceOver's own status is the switch.
+  Not yet tried on a device.
+- **Key labels follow Dynamic Type** (`UIFontMetrics`, `.body`), from the
+  zone-sized default up to ~45% of the row height, still shrinking long names to fit.
 - State is a **filled background** — half-strength tint = on, solid tint = down on
   the PC, both with a thicker border — not tinted text, which was too quiet to find
   at a glance. A key's palette colour is its *resting* fill at full strength, with
