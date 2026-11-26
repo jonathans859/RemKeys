@@ -46,7 +46,7 @@ normally used, and it is what encrypts and authenticates the link.
   covers letters: sent on Send, or as you type with live typing on. Built for
   VoiceOver: drag to hear, lift to send, and swipe with two fingers to change
   pads.
-- **Screen curtain (iOS)** — blacks the display and drops brightness to zero for
+- **Screen curtain (iOS)** — blacks the display (brightness is left alone) for
   long sessions while forwarding keeps running. Double-tap to bring it back.
 - **Lock-screen support (Windows, optional)** — turn it on from the tray menu to
   keep typing at the lock screen, the sign-in screen and UAC prompts. It swaps
