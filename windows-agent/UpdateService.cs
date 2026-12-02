@@ -1,0 +1,124 @@
+using Microsoft.Extensions.Options;
+
+namespace RemKeysAgent;
+
+/// <summary>
+/// Looks for a newer agent build, in the logon-task process that carries the
+/// tray: a while after startup, then once a day. Finding one never installs it
+/// — the tray offers it, and installing restarts the agent, which cuts off a
+/// connected keyboard for a few seconds. That is the user's call to make.
+///
+/// Also picks up the outcome of an update that just finished, which the apply
+/// step (running as LocalSystem, with no way to show anything) left on disk.
+/// </summary>
+public sealed class UpdateService : BackgroundService
+{
+    private static readonly TimeSpan FirstCheckDelay = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(24);
+
+    private readonly RemKeysOptions _options;
+    private readonly ILogger<UpdateService> _logger;
+    private readonly SemaphoreSlim _checkGate = new(1, 1);
+    private readonly object _gate = new();
+    private UpdateManifest? _available;
+
+    public UpdateService(IOptions<RemKeysOptions> options, ILogger<UpdateService> logger)
+    {
+        _options = options.Value;
+        _logger = logger;
+        LastResult = UpdateInstaller.TakeRecentResult(
+            Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
+        if (LastResult is not null)
+        {
+            _logger.LogInformation("Last update {From} → {To}: {Outcome} {Message}",
+                LastResult.FromVersion, LastResult.ToVersion,
+                LastResult.Succeeded ? "installed." : "rolled back.", LastResult.Message);
+        }
+    }
+
+    /// <summary>
+    /// Raised when a check finds a build that wasn't known before. Raised on a
+    /// pool thread; the tray marshals.
+    /// </summary>
+    public event Action<UpdateManifest>? Found;
+
+    /// <summary>The newest build on offer, if it beats this one.</summary>
+    public UpdateManifest? Available
+    {
+        get { lock (_gate) { return _available; } }
+    }
+
+    /// <summary>The result of the update that ended just before this process
+    /// started, read once, or null.</summary>
+    public UpdateResult? LastResult { get; }
+
+    /// <summary>This build's number, or null for a build that doesn't update (dev).</summary>
+    public static int? CurrentBuild =>
+        UpdateFeed.TryParseBuild(AgentVersion.Version, out var build) ? build : null;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (CurrentBuild is null || !_options.CheckForUpdates) return;
+
+        try
+        {
+            await Task.Delay(FirstCheckDelay, stoppingToken);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await CheckAsync(stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    // Offline, GitHub down, feed not published yet: none of it
+                    // is worth more than a log line on an automatic check.
+                    _logger.LogInformation("Update check failed: {Message}", ex.Message);
+                }
+                await Task.Delay(CheckInterval, stoppingToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutting down.
+        }
+    }
+
+    /// <summary>
+    /// Fetch and verify the feed. Returns the manifest, newer or not, so a
+    /// manual check can say "you're up to date (build N)". Throws on failure.
+    /// </summary>
+    public async Task<UpdateManifest> CheckAsync(CancellationToken cancellationToken)
+    {
+        await _checkGate.WaitAsync(cancellationToken);
+        try
+        {
+            using var client = UpdateFeed.CreateClient();
+            var manifest = await UpdateFeed.FetchAsync(client, UpdateFeed.FeedUrl(_options), cancellationToken);
+
+            var newer = CurrentBuild is int current && manifest.Build > current;
+            bool isNew;
+            lock (_gate)
+            {
+                isNew = newer && _available?.Build != manifest.Build;
+                _available = newer ? manifest : null;
+            }
+
+            if (isNew)
+            {
+                _logger.LogInformation("Update available: build {Build} (this is {Current}).",
+                    manifest.Build, AgentVersion.Version);
+                Found?.Invoke(manifest);
+            }
+            return manifest;
+        }
+        finally
+        {
+            _checkGate.Release();
+        }
+    }
+}

@@ -57,6 +57,14 @@
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.0" />
   </ItemGroup>
 
+  <!-- The public half of the update-signing key (UpdateFeed). The private half
+       is the WINDOWS_UPDATE_SIGNING_KEY secret; deploy-windows.yml checks each
+       signature against this same file before publishing. Replacing it strands
+       every installed agent: they would reject all future updates. -->
+  <ItemGroup>
+    <EmbeddedResource Include="update-signing-public.pem" LogicalName="update-signing-public.pem" />
+  </ItemGroup>
+
   <ItemGroup>
     <None Update="appsettings.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

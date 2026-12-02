@@ -24,6 +24,7 @@ fastlane/test_output/
 windows-agent/bin/
 windows-agent/obj/
 windows-agent/logs/
+windows-agent/update/
 
 # macOS
 .DS_Store

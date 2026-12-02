@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -21,23 +23,28 @@ public sealed class TrayIconService : IHostedService
     private readonly AgentStatus _status;
     private readonly ITrayHost _host;
     private readonly RemKeysOptions _options;
+    private readonly UpdateService _updates;
     private readonly ILogger<TrayIconService> _logger;
 
     private Thread? _uiThread;
     private Control? _marshal;           // handle-owning control to hop onto the UI thread
     private NotifyIcon? _icon;
     private ToolStripMenuItem? _statusItem;
+    private ToolStripMenuItem? _installUpdateItem;
+    private volatile bool _manualCheckRunning;
     private nint _iconHandle;
 
     public TrayIconService(
         AgentStatus status,
         ITrayHost host,
         IOptions<RemKeysOptions> options,
+        UpdateService updates,
         ILogger<TrayIconService> logger)
     {
         _status = status;
         _host = host;
         _options = options.Value;
+        _updates = updates;
         _logger = logger;
     }
 
@@ -68,6 +75,15 @@ public sealed class TrayIconService : IHostedService
             menu.Items.Add(_host.ToggleLabel, null, (_, _) => SafeInvoke(_host.Toggle));
             AddPeerMenu(menu);
             menu.Items.Add(new ToolStripSeparator());
+            // Hidden until a check finds something. A hidden item is out of the
+            // accessibility tree too, so a screen reader never meets a dead one.
+            _installUpdateItem = new ToolStripMenuItem("Install update…", null, (_, _) => SafeInvoke(() =>
+            {
+                if (_updates.Available is { } manifest) ConfirmAndInstall(manifest);
+            }))
+            { Visible = false };
+            menu.Items.Add(_installUpdateItem);
+            menu.Items.Add("Check for updates…", null, (_, _) => SafeInvoke(CheckForUpdatesNow));
             menu.Items.Add("About RemKeys agent…", null, (_, _) => SafeInvoke(ShowAbout));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit RemKeys agent…", null, (_, _) => SafeInvoke(ConfirmAndExit));
@@ -81,7 +97,10 @@ public sealed class TrayIconService : IHostedService
 
             _marshal = marshal;
             _status.Changed += OnStatusChanged;
+            _updates.Found += OnUpdateFound;
             UpdateTexts();
+            if (_updates.Available is { } known) ShowAvailable(known);
+            ReportLastUpdate();
 
             Application.Run();
         }
@@ -208,6 +227,175 @@ public sealed class TrayIconService : IHostedService
             : "Accepts connections from: any address that can reach the port";
     }
 
+    // ---- Updates ---------------------------------------------------------
+
+    /// <summary>Run <paramref name="action"/> on the tray thread.</summary>
+    private void Post(Action action)
+    {
+        var marshal = _marshal;
+        if (marshal is null || !marshal.IsHandleCreated) return;
+        try
+        {
+            marshal.BeginInvoke(() => SafeInvoke(action));
+        }
+        catch (Exception)
+        {
+            // Shutting down.
+        }
+    }
+
+    /// <summary>
+    /// An automatic check found a build. It shows in the menu and as a
+    /// notification — which Windows shows as a toast and a screen reader reads
+    /// out — so nobody has to open the menu to find out. A manual check
+    /// answers in its own dialog instead.
+    /// </summary>
+    private void OnUpdateFound(UpdateManifest manifest) => Post(() =>
+    {
+        ShowAvailable(manifest);
+        if (_manualCheckRunning) return;
+        _icon?.ShowBalloonTip(10_000, "RemKeys agent update",
+            $"Build {manifest.Build} is available. To install it, choose \"Install update\" in the RemKeys tray menu.",
+            ToolTipIcon.Info);
+    });
+
+    private void ShowAvailable(UpdateManifest manifest)
+    {
+        if (_installUpdateItem is null) return;
+        _installUpdateItem.Text = $"Install update (build {manifest.Build})…";
+        _installUpdateItem.Visible = true;
+    }
+
+    private void CheckForUpdatesNow()
+    {
+        if (UpdateService.CurrentBuild is not int current)
+        {
+            MessageBox.Show(
+                $"This is a development build ({AgentVersion.Version}), which does not update itself.\r\n\r\n" +
+                "Install a build from the RemKeys GitHub releases to get updates.",
+                "RemKeys", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        _manualCheckRunning = true;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var manifest = await _updates.CheckAsync(timeout.Token);
+                Post(() =>
+                {
+                    _manualCheckRunning = false;
+                    if (manifest.Build > current)
+                    {
+                        ConfirmAndInstall(manifest);
+                    }
+                    else
+                    {
+                        MessageBox.Show($"You have the newest RemKeys agent (build {current}).",
+                            "RemKeys", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogInformation("Manual update check failed: {Message}", ex.Message);
+                Post(() =>
+                {
+                    _manualCheckRunning = false;
+                    MessageBox.Show("Could not check for updates.\r\n\r\n" +
+                        (ex is OperationCanceledException ? "The check timed out." : ex.Message),
+                        "RemKeys", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                });
+            }
+        });
+    }
+
+    /// <summary>
+    /// Say what installing costs before doing it: the agent restarts, so a
+    /// connected keyboard drops for a few seconds, and the tray icon is gone
+    /// while it happens — which, unannounced, would look like a crash.
+    /// </summary>
+    private void ConfirmAndInstall(UpdateManifest manifest)
+    {
+        var notes = manifest.Notes.Where(n => !string.IsNullOrWhiteSpace(n)).Take(12).ToList();
+        var whatsNew = notes.Count == 0
+            ? string.Empty
+            : "What's new:\r\n" + string.Join("\r\n", notes.Select(n => "• " + n.Trim())) + "\r\n\r\n";
+        var restarts = ServiceSetup.IsInstalled()
+            ? "The agent and lock screen support restart to install it"
+            : "The agent restarts to install it";
+
+        var answer = MessageBox.Show(
+            $"Install RemKeys agent build {manifest.Build}?\r\n\r\n" +
+            $"You have {AgentVersion.Version}.\r\n\r\n" +
+            whatsNew +
+            $"{restarts}, so a connected iPhone, iPad or Mac is cut off for a few seconds and then " +
+            "reconnects by itself. The tray icon disappears while the update is installed, and RemKeys " +
+            "tells you when it is back. If the new build does not start, the current one is put back.\r\n\r\n" +
+            "Windows may ask for administrator permission.",
+            "RemKeys", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer != DialogResult.Yes) return;
+
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe))
+        {
+            MessageBox.Show("Could not determine the agent's own path.", "RemKeys",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        try
+        {
+            // Elevated through the same path as the lock-screen toggle, so the
+            // stager never depends on how the tray happened to be started.
+            Process.Start(new ProcessStartInfo(exe)
+            {
+                Arguments = "--stage-update",
+                UseShellExecute = true,
+                Verb = "runas",
+            });
+        }
+        catch (Win32Exception ex)
+        {
+            // 1223 = the user declined the UAC prompt.
+            _logger.LogInformation("Update was not started: {Message}", ex.Message);
+            MessageBox.Show("The update was not installed.", "RemKeys",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        _icon?.ShowBalloonTip(10_000, "RemKeys agent update",
+            $"Downloading build {manifest.Build}. RemKeys tells you when it is installed.",
+            ToolTipIcon.Info);
+    }
+
+    /// <summary>
+    /// Read out how the last update went, once, in a dialog — a toast can be
+    /// missed, and after a rollback the reason matters. Its own thread, so the
+    /// tray keeps working underneath it.
+    /// </summary>
+    private void ReportLastUpdate()
+    {
+        var result = _updates.LastResult;
+        if (result is null) return;
+
+        var succeeded = result.Succeeded;
+        var text = succeeded
+            ? $"The RemKeys agent was updated to {result.ToVersion}."
+            : $"The RemKeys agent could not be updated to {result.ToVersion}, so {result.FromVersion} was " +
+              "put back and is running.\r\n\r\n" + result.Message + "\r\n\r\n" +
+              "Details are in the log: " + FileLoggerProvider.CurrentPath(_options.LogDirectory);
+
+        _ = Task.Run(() =>
+        {
+            if (succeeded) Ui.Info("RemKeys", text);
+            else Ui.Error("RemKeys", text);
+        });
+    }
+
+
     private void OnStatusChanged()
     {
         var marshal = _marshal;
@@ -240,6 +428,7 @@ public sealed class TrayIconService : IHostedService
     public Task StopAsync(CancellationToken cancellationToken)
     {
         _status.Changed -= OnStatusChanged;
+        _updates.Found -= OnUpdateFound;
         var marshal = _marshal;
         if (marshal is not null && marshal.IsHandleCreated)
         {

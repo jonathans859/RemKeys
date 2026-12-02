@@ -7,7 +7,7 @@ using Microsoft.Extensions.Hosting.WindowsServices;
 // it did.
 var mode = AgentMode.Parse(args);
 
-// The install/uninstall/set-access verbs are one-shot: they do their work, tell
+// The install/uninstall/set-access/update verbs are one-shot: they do their work, tell
 // the user in a dialog, and exit. No host, no listener.
 switch (mode.Role)
 {
@@ -17,6 +17,10 @@ switch (mode.Role)
         return ServiceSetup.Uninstall();
     case AgentRole.SetPeerAccess:
         return ServiceSetup.SetPeerAccess(mode.Access);
+    case AgentRole.StageUpdate:
+        return UpdateInstaller.Stage();
+    case AgentRole.ApplyUpdate:
+        return UpdateInstaller.Apply(mode);
 }
 
 // Anchor the content root to the exe's folder: the logon scheduled task and
@@ -103,6 +107,10 @@ switch (mode.Role)
             builder.Services.AddHostedService<Worker>();
             builder.Services.AddSingleton<ITrayHost, StandaloneTrayHost>();
         }
+        // Both kinds of logon-task process carry the tray, so both look for
+        // updates; the service never does — it has no one to tell.
+        builder.Services.AddSingleton<UpdateService>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateService>());
         builder.Services.AddHostedService<TrayIconService>();
         break;
 }

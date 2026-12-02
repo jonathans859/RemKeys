@@ -1,7 +1,7 @@
 namespace RemKeysAgent;
 
 /// <summary>
-/// Which of the agent's five personalities this process is. One executable
+/// Which of the agent's personalities this process is. One executable
 /// covers all of them so there is a single file to ship, sign and update.
 /// </summary>
 public enum AgentRole
@@ -47,6 +47,20 @@ public enum AgentRole
     /// line down that pipe.
     /// </summary>
     SetPeerAccess,
+
+    /// <summary>
+    /// <c>--stage-update</c>, run elevated from the tray: download and check
+    /// the newest build, then hand it to <see cref="ApplyUpdate"/>. See
+    /// <see cref="UpdateInstaller"/>.
+    /// </summary>
+    StageUpdate,
+
+    /// <summary>
+    /// <c>--apply-update --install-dir &lt;folder&gt;</c>: the new build, run
+    /// from its staging folder as LocalSystem by a one-shot scheduled task,
+    /// swapping itself into the install folder.
+    /// </summary>
+    ApplyUpdate,
 }
 
 /// <summary>The two desktops of an interactive window station that matter here.</summary>
@@ -82,6 +96,12 @@ public sealed class AgentMode
     /// </summary>
     public PeerAccess Access { get; init; } = PeerAccess.Tailscale;
 
+    /// <summary>
+    /// The installed agent's folder. Meaningful for <see cref="AgentRole.ApplyUpdate"/>,
+    /// which runs from somewhere else.
+    /// </summary>
+    public string InstallDir { get; init; } = string.Empty;
+
     public bool IsWinlogonHelper => Role == AgentRole.Helper
         && string.Equals(Desktop, DesktopNames.Winlogon, StringComparison.OrdinalIgnoreCase);
 
@@ -91,6 +111,7 @@ public sealed class AgentMode
         var desktop = DesktopNames.Default;
         var waitPid = 0;
         var access = PeerAccess.Tailscale;
+        var installDir = string.Empty;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -113,6 +134,15 @@ public sealed class AgentMode
                     break;
                 case "--wait-pid":
                     if (i + 1 < args.Length && int.TryParse(args[i + 1], out var pid)) { waitPid = pid; i++; }
+                    break;
+                case "--stage-update":
+                    role = AgentRole.StageUpdate;
+                    break;
+                case "--apply-update":
+                    role = AgentRole.ApplyUpdate;
+                    break;
+                case "--install-dir":
+                    if (i + 1 < args.Length) installDir = args[++i];
                     break;
                 case "--set-access":
                     // An unparseable value falls back to the safest policy
@@ -141,6 +171,7 @@ public sealed class AgentMode
             Desktop = desktop,
             WaitForPid = waitPid,
             Access = access,
+            InstallDir = installDir,
         };
     }
 
@@ -152,6 +183,7 @@ public sealed class AgentMode
         AgentRole.InstallService => "install",
         AgentRole.UninstallService => "uninstall",
         AgentRole.SetPeerAccess => "set-access",
+        AgentRole.StageUpdate or AgentRole.ApplyUpdate => "update",
         _ => "agent",
     };
 }

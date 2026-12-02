@@ -53,6 +53,12 @@
     together.
   - `deploy-windows.yml` — push to main → agent zip as a run artifact (and a
     Release asset on release). Stamps the agent version via `-p:Version=`.
+    Builds from main are also published as an **agent update** on the rolling
+    `windows-updates` prerelease: `RemKeysAgent-win-x64-<build>.zip` plus a
+    signed `update.json`, written by `scripts/make-windows-update.py`, which
+    checks the signature against `windows-agent/update-signing-public.pem`
+    before anything is uploaded. Older zips are pruned, so the one zip there
+    is also the first-install download. Details are in `docs/windows-agent.md`.
 
 ## The iOS pipeline is shared
 
@@ -106,7 +112,9 @@ belongs in this repo.
   "MAC verification failed (wrong password?)" even when the password is right, and
   `import_certificate` doesn't fail the run on it — so the lanes assert the
   identity is present right after import.
-- The Windows release needs no secrets.
+- The Windows agent needs one secret, `WINDOWS_UPDATE_SIGNING_KEY` (a PEM
+  ECDSA P-256 private key). **Changing or losing it strands every installed
+  agent**, which would reject every later update until reinstalled by hand.
 
 ## Deviation from the original brief: macOS does not use TestFlight
 

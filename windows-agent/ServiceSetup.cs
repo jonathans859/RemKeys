@@ -447,7 +447,7 @@ public static class ServiceSetup
         }
     }
 
-    private static (int ExitCode, string Output) Run(string fileName, params string[] arguments)
+    internal static (int ExitCode, string Output) Run(string fileName, params string[] arguments)
     {
         var startInfo = new ProcessStartInfo(fileName)
         {

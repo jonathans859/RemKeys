@@ -91,6 +91,20 @@ public sealed class RemKeysOptions
     public bool AllowLoopbackPeers { get; set; }
 
     /// <summary>
+    /// Look for a newer agent build once a day (see <see cref="UpdateService"/>).
+    /// It only ever offers one: installing always waits for the user. Turning
+    /// this off leaves "Check for updates…" in the tray menu working.
+    /// </summary>
+    public bool CheckForUpdates { get; set; } = true;
+
+    /// <summary>
+    /// Where the signed update feed lives. Empty means the project's own
+    /// <c>windows-updates</c> release. Pointing it elsewhere is for testing; a
+    /// feed is still only believed if it is signed with this build's key.
+    /// </summary>
+    public string UpdateFeedUrl { get; set; } = string.Empty;
+
+    /// <summary>
     /// The peer policy actually in force, resolving the current key, then the
     /// legacy boolean, then the default. <paramref name="warning"/> is non-null
     /// only when the configured value could not be understood.

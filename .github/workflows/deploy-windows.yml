@@ -4,7 +4,15 @@ name: Deploy Windows agent
 # (self-contained — .NET runtime bundled, no install prerequisites — plus
 # install/uninstall scripts and appsettings.json) attached to the workflow run
 # as an artifact, which downloads as one zip of loose files. On Release publish
-# the same files go up as a single zip asset. No signing secrets.
+# the same files go up as a single zip asset.
+#
+# Builds from main are also published as an UPDATE: a versioned zip plus a
+# signed update.json on the rolling `windows-updates` prerelease, which is where
+# installed agents look (UpdateFeed.cs). The tray offers it; nothing installs
+# unasked.
+#
+# Secrets: WINDOWS_UPDATE_SIGNING_KEY (PEM, ECDSA P-256; the public half is
+#          windows-agent/update-signing-public.pem).
 
 on:
   push:
@@ -12,9 +20,14 @@ on:
     paths:
       - 'windows-agent/**'
       - '.github/workflows/deploy-windows.yml'
+      - 'scripts/make-windows-update.py'
   release:
     types: [published]
   workflow_dispatch:
+
+concurrency:
+  group: deploy-windows
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -59,10 +72,10 @@ jobs:
           name: RemKeysAgent-win-x64
           path: windows-agent/publish/*
           if-no-files-found: error
-      # A Release asset does want to be one file, so that zip is built here
-      # only, where it is actually the deliverable.
-      - name: Zip for the Release
-        if: github.event_name == 'release'
+      # A Release asset and an update both want one file, so the zip is built
+      # here, where it is actually the deliverable.
+      - name: Zip
+        if: github.event_name == 'release' || github.ref == 'refs/heads/main'
         working-directory: windows-agent
         shell: pwsh
         run: Compress-Archive -Path publish/* -DestinationPath RemKeysAgent-win-x64.zip
@@ -71,3 +84,59 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: windows-agent/RemKeysAgent-win-x64.zip
+
+      # ---- Update feed (builds from main only) ------------------------------
+      - name: Publish the update
+        if: github.event_name != 'release' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_KEY: ${{ secrets.WINDOWS_UPDATE_SIGNING_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          [ -n "$SIGNING_KEY" ] || { echo "::error::WINDOWS_UPDATE_SIGNING_KEY is not set"; exit 1; }
+          TAG=windows-updates
+          BUILD="${VERSION##*.}"
+          ZIP="RemKeysAgent-win-x64-$BUILD.zip"
+          cp windows-agent/RemKeysAgent-win-x64.zip "$ZIP"
+
+          # The key goes to a file only openssl reads, and is gone when the
+          # step ends whichever way it ends.
+          KEY="$RUNNER_TEMP/update-key.pem"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$KEY"
+
+          # Release notes: the agent's commits since the build the feed offers
+          # now. The previous feed is only read for its commit, never trusted.
+          PREV=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/update.json" 2>/dev/null \
+            | python -c "import sys,json,base64; print(json.loads(base64.b64decode(json.load(sys.stdin)['manifest']))['commit'])" \
+            2>/dev/null || true)
+          : > "$RUNNER_TEMP/notes.txt"
+          if [ -n "$PREV" ] && git cat-file -e "$PREV^{commit}" 2>/dev/null; then
+            git log --format=%s "$PREV..$GITHUB_SHA" -- windows-agent > "$RUNNER_TEMP/notes.txt"
+          fi
+          [ -s "$RUNNER_TEMP/notes.txt" ] || git log -1 --format=%s > "$RUNNER_TEMP/notes.txt"
+
+          python scripts/make-windows-update.py \
+            --zip "$ZIP" --version "$VERSION" --commit "$GITHUB_SHA" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ZIP" \
+            --notes-file "$RUNNER_TEMP/notes.txt" \
+            --key-file "$KEY" --public-key windows-agent/update-signing-public.pem \
+            --out update.json
+
+          # Created once. A prerelease is never "latest", so neither this feed
+          # nor the Mac's can displace the other.
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
+            --prerelease --target "$GITHUB_SHA" --title "RemKeys agent for Windows — latest build" \
+            --notes "The newest Windows agent build. Download the RemKeysAgent-win-x64 zip, unzip it somewhere permanent (for example C:\\Program Files\\RemKeys) and run install-agent.bat as Administrator. From then on it updates itself: Check for updates… in the tray menu."
+
+          # Zip first, feed second: the feed must never name a file that isn't
+          # there yet.
+          gh release upload "$TAG" "$ZIP" --clobber
+          gh release upload "$TAG" update.json --clobber
+
+          # Only the newest build is offered; drop the older zips.
+          gh release view "$TAG" --json assets --jq '.assets[].name' \
+            | { grep -E '^RemKeysAgent-win-x64-[0-9]+\.zip$' | grep -vx "$ZIP" || true; } \
+            | while read -r old; do gh release delete-asset "$TAG" "$old" --yes; done

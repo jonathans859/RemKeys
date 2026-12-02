@@ -19,6 +19,9 @@ schtasks /End /TN "RemKeysAgent" >nul 2>&1
 taskkill /IM RemKeysAgent.exe /F >nul 2>&1
 schtasks /Delete /TN "RemKeysAgent" /F >nul 2>&1
 
+REM The one-shot task an update registers, if one was ever installed.
+schtasks /Delete /TN "RemKeysAgentUpdate" /F >nul 2>&1
+
 REM Old service-based install, if present.
 sc stop RemKeysAgent >nul 2>&1
 sc delete RemKeysAgent >nul 2>&1

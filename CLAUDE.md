@@ -161,8 +161,9 @@ Then, from the publish output and **as Administrator**, `install-agent.bat`.
 ## Out of scope (do not add)
 
 Mouse/pointer forwarding, clipboard sync, file transfer, screen sharing/video.
-Keyboard only. Auto-update exists for the **macOS app only** (Sparkle, see
-`docs/macos.md`); the Windows agent still has none.
+Keyboard only. Auto-update exists for the macOS app (Sparkle, see
+`docs/macos.md`) and the Windows agent (signed feed, tray-driven, see
+`docs/windows-agent.md`). Neither installs without the user asking.
 
 ## Status
 
@@ -173,3 +174,6 @@ by netcat (`key 65 pressed=1` / `key 65 pressed=0` should type an `a`);
 toggle, Win+L, a UAC prompt, then the sign-in screen after a cold boot; the log
 should show `(helper:Winlogon)` lines, and turning it off should bring the logon
 task back). Lock-screen mode has never been run at all — CI is its first compile.
+The Windows agent's updater is a fifth: install one hand-made build, then let it
+update itself in each mode, decline the UAC prompt once, and push a build that
+fails to start to check the rollback (see `docs/windows-agent.md`, "Updates").

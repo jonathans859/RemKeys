@@ -19,9 +19,14 @@ public sealed class FileLoggerProvider : ILoggerProvider
     /// share one log file, and a line is close to useless without knowing
     /// which desktop it came from.
     /// </param>
-    public FileLoggerProvider(string directory, string tag = "agent")
+    /// <param name="baseDirectory">
+    /// The folder an empty <paramref name="directory"/> is relative to, if not
+    /// this exe's. The update step runs from a staging folder but logs into the
+    /// installed agent's file.
+    /// </param>
+    public FileLoggerProvider(string directory, string tag = "agent", string? baseDirectory = null)
     {
-        _directory = ResolveDirectory(directory);
+        _directory = ResolveDirectory(directory, baseDirectory);
         _tag = tag;
         try { Directory.CreateDirectory(_directory); } catch { /* logged path may be invalid; ignore */ }
     }
@@ -31,9 +36,9 @@ public sealed class FileLoggerProvider : ILoggerProvider
     /// folder beside the executable. Public so the About dialog can name the
     /// file without re-deriving the rule and getting it subtly wrong.
     /// </summary>
-    public static string ResolveDirectory(string configured) =>
+    public static string ResolveDirectory(string configured, string? baseDirectory = null) =>
         string.IsNullOrWhiteSpace(configured)
-            ? Path.Combine(AppContext.BaseDirectory, "logs")
+            ? Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "logs")
             : configured;
 
     /// <summary>Full path of the file today's lines go to.</summary>

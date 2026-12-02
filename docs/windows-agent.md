@@ -5,7 +5,7 @@ connection rules it shares with the apps are in [`../CLAUDE.md`](../CLAUDE.md).
 
 ## Modes
 
-One exe, five modes (`AgentMode.cs`):
+One exe, several modes (`AgentMode.cs`):
 
 | Args | Mode |
 |---|---|
@@ -14,6 +14,7 @@ One exe, five modes (`AgentMode.cs`):
 | `--helper --desktop <name>` | a per-desktop injector |
 | `--install-service` / `--uninstall-service` | one-shot mode switchers |
 | `--set-access <Tailscale\|LocalNetwork\|Any>` | one-shot peer-policy writer |
+| `--stage-update` / `--apply-update --install-dir <dir>` | the two update steps (see "Updates") |
 
 **Default install: a logon scheduled task in the user's session, and the injecting
 process is NEVER a session 0 service** (`install-agent.bat` /
@@ -189,6 +190,72 @@ copy nor some unzip tools. A local `dotnet build` gets `1.0.0-dev`, so a hand-bu
 exe can never be mistaken for a release. It is logged as the first line every process
 writes.
 
+## Updates (`UpdateFeed.cs`, `UpdateInstaller.cs`, `UpdateService.cs`)
+
+Same shape as the Mac's Sparkle setup, built by hand because there is no
+Sparkle for a .NET worker.
+
+- **Feed:** `update.json` on the rolling **`windows-updates` prerelease**,
+  rewritten by `deploy-windows.yml` on every agent build from main, next to
+  `RemKeysAgent-win-x64-<build>.zip`. It's an envelope,
+  `{"manifest": base64, "signature": base64}`, so the signature covers exact
+  bytes. The manifest names the product, version, build, commit, zip URL,
+  SHA-256, size and release notes (the agent commit subjects since the
+  previously published build).
+- **Signing:** ECDSA P-256 / SHA-256 (DER). The private key is the
+  `WINDOWS_UPDATE_SIGNING_KEY` secret. The public key is
+  `update-signing-public.pem`, embedded in the exe, and CI verifies against
+  that same file before publishing. Not Ed25519 like Sparkle: .NET 8 has
+  none, and P-256 keeps the agent free of third-party packages. HTTPS alone
+  wasn't enough, since what gets delivered runs elevated, or as LocalSystem
+  with lock-screen support on. **Changing or losing the key strands every
+  installed copy.**
+- **Version:** only `1.0.<build>` counts. A feed build must be strictly
+  higher, so an old signed feed can't downgrade anyone, and a `-dev` build
+  never updates.
+- **Checking** happens in the logon-task process (it carries the tray in both
+  modes; the service never checks, since it has no one to tell): 2 minutes
+  after start, then daily, unless `CheckForUpdates` is false. A found build
+  shows as **Install update (build N)…** in the menu plus a notification
+  (a toast, which NVDA reads). **Check for updates…** is always there.
+  **Nothing installs unasked**, because an install restarts the agent and
+  drops a connected keyboard for a few seconds.
+- **Installing is two processes, neither of them the agent being replaced:**
+  1. `--stage-update`, launched through UAC from the tray. It re-fetches and
+     verifies the feed itself and trusts nothing the tray passed it. It
+     downloads and checks the zip, unpacks it to `<install>\update\<build>\`,
+     checks the staged exe's version against the manifest, then registers and
+     starts the one-shot task `RemKeysAgentUpdate`.
+  2. `--apply-update`: the **new** exe, run from the staging folder as
+     LocalSystem by that task. It stops the service (the helpers go with it),
+     ends the logon task, and kills any survivor matched by full path (it's a
+     `RemKeysAgent.exe` itself). It moves each file the package replaces into
+     `update\backup\` and copies the new one in, keeping `appsettings.json`
+     and logs. Then it starts everything again. If the service or the
+     in-session agent isn't still running a few seconds later, it puts every
+     replaced file back and restarts the old build.
+- **Why a scheduled task for step 2:** it must end the logon task that the
+  tray, and so the stager, belong to. A child of that task can be taken down
+  with it; a task of its own belongs to nobody. Being LocalSystem also lets it
+  restart the service and the user's task alike. PowerShell's task cmdlets
+  rather than `schtasks`, because only they lift "don't start on battery",
+  which would make an update on a laptop silently do nothing.
+- **Why staging is inside the install folder, not `%TEMP%`:** what's staged is
+  later run as LocalSystem, so it must be no more writable than the exe it
+  replaces.
+- **Reporting:** LocalSystem can't show anything, so step 2 writes
+  `update\last-result.json`. The tray that comes back (the new build, or the
+  old one after a rollback) reads it once and says what happened in a
+  `MessageBox`, including the reason for a rollback. Results older than 30
+  minutes are ignored, in case an unelevated tray can't delete the file.
+- **First install:** an agent from before the updater has none, so it needs one
+  last manual install. The zip on `windows-updates` is that download.
+
+Not yet run on hardware. To verify: an update in each mode (standalone and
+lock-screen), a declined UAC prompt (nothing changes), a deliberately broken
+build (it rolls back and says why), and that the notification and dialogs
+read well in NVDA.
+
 ## Configuration (`appsettings.json`)
 
 | Key | Meaning |
@@ -200,6 +267,8 @@ writes.
 | `LockScreenAccess` | lock-screen mode only: `Tailscale` / `LocalNetwork` / `Any`, written by the tray |
 | `AllowLoopbackPeers` | testing hatch under `Tailscale` |
 | `AllowNonTailscalePeers` | superseded, still read (see below) |
+| `CheckForUpdates` | daily check for a newer build; on by default, never installs by itself |
+| `UpdateFeedUrl` | empty = the `windows-updates` release; any other feed must still be signed with the embedded key |
 
 ---
 
