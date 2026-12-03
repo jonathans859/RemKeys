@@ -278,9 +278,10 @@ windows and the result get the focus and NVDA reads them. No UAC prompt
 appears, because the logon task (and so the tray) already runs elevated.
 **Rollback** was tested with a build that exits at startup (117). The service
 didn't stay running, every file was restored, 115 was running again 11 s
-after the swap, and the progress window gave the reason. Still to verify: an
-update in standalone mode, and whether the fallback notification is read (it
-was posted but not spoken, possibly because of Do Not Disturb).
+after the swap, and the progress window gave the reason. **Standalone mode**
+updated 115 → 120 the same way, in about 8 s. Still to verify: whether the
+fallback notification is read (it was posted but not spoken, possibly
+because of Do Not Disturb).
 
 ## Configuration (`appsettings.json`)
 
