@@ -276,9 +276,11 @@ Sparkle for a .NET worker.
 lock-screen mode. The swap and restart take about 20 s, and the progress
 windows and the result get the focus and NVDA reads them. No UAC prompt
 appears, because the logon task (and so the tray) already runs elevated.
-Still to verify: an update in standalone mode, a deliberately broken build
-(it rolls back and says why), and whether the fallback notification is read
-(it was posted but not spoken, possibly because of Do Not Disturb).
+**Rollback** was tested with a build that exits at startup (117). The service
+didn't stay running, every file was restored, 115 was running again 11 s
+after the swap, and the progress window gave the reason. Still to verify: an
+update in standalone mode, and whether the fallback notification is read (it
+was posted but not spoken, possibly because of Do Not Disturb).
 
 ## Configuration (`appsettings.json`)
 
