@@ -174,6 +174,7 @@ by netcat (`key 65 pressed=1` / `key 65 pressed=0` should type an `a`);
 toggle, Win+L, a UAC prompt, then the sign-in screen after a cold boot; the log
 should show `(helper:Winlogon)` lines, and turning it off should bring the logon
 task back). Lock-screen mode has never been run at all — CI is its first compile.
-The Windows agent's updater is a fifth: install one hand-made build, then let it
-update itself in each mode, decline the UAC prompt once, and push a build that
-fails to start to check the rollback (see `docs/windows-agent.md`, "Updates").
+The Windows agent's updater is a fifth, partly done: it has updated itself
+repeatedly in lock-screen mode, with NVDA reading every step. Still to do: an
+update in standalone mode, and a build that fails to start, to check the
+rollback (see `docs/windows-agent.md`, "Updates").

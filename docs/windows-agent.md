@@ -272,10 +272,13 @@ Sparkle for a .NET worker.
 - **First install:** an agent from before the updater has none, so it needs one
   last manual install. The zip on `windows-updates` is that download.
 
-Not yet run on hardware. To verify: an update in each mode (standalone and
-lock-screen), a declined UAC prompt (nothing changes), a deliberately broken
-build (it rolls back and says why), and that the notification and dialogs
-read well in NVDA.
+**On hardware (2026-12-03):** builds 110 → 115, each updating itself in
+lock-screen mode. The swap and restart take about 20 s, and the progress
+windows and the result get the focus and NVDA reads them. No UAC prompt
+appears, because the logon task (and so the tray) already runs elevated.
+Still to verify: an update in standalone mode, a deliberately broken build
+(it rolls back and says why), and whether the fallback notification is read
+(it was posted but not spoken, possibly because of Do Not Disturb).
 
 ## Configuration (`appsettings.json`)
 
