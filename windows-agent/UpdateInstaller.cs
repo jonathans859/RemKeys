@@ -532,9 +532,12 @@ public static class UpdateInstaller
         var options = LoadOptions(installDir);
         var target = AgentVersion.Version;
 
+        var restarts = ServiceSetup.IsInstalled()
+            ? "The agent and lock screen support restart"
+            : "The agent restarts";
         using var window = new UpdateProgressWindow(
             $"Installing RemKeys agent {target}.\r\n\r\n" +
-            "The agent restarts, so the tray icon disappears and a connected keyboard is cut off for a few " +
+            $"{restarts}, so the tray icon disappears and a connected keyboard is cut off for a few " +
             "seconds. This window tells you when it is done.");
 
         var deadline = DateTime.UtcNow + ProgressTimeout;
