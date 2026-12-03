@@ -108,6 +108,11 @@ public sealed class UpdateService : BackgroundService
                 _available = newer ? manifest : null;
             }
 
+            // Every check, found or not, so the log shows the updater is alive
+            // and what it last saw.
+            _logger.LogInformation("Update check: the feed offers build {Build}; this is {Current}.",
+                manifest.Build, AgentVersion.Version);
+
             if (isNew)
             {
                 _logger.LogInformation("Update available: build {Build} (this is {Current}).",
