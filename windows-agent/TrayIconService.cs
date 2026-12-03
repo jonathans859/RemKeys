@@ -391,13 +391,22 @@ public sealed class TrayIconService : IHostedService
               "put back and is running.\r\n\r\n" + result.Message + "\r\n\r\n" +
               "Details are in the log: " + FileLoggerProvider.CurrentPath(_options.LogDirectory);
 
+        // Said twice on purpose. Windows usually won't let a process that just
+        // started in the background take the focus, so the dialog can open
+        // behind other windows where a screen reader never meets it; the
+        // notification is read out either way.
+        _icon?.ShowBalloonTip(10_000, "RemKeys agent update",
+            succeeded
+                ? $"Updated to {result.ToVersion}."
+                : $"Could not update to {result.ToVersion}; {result.FromVersion} was put back.",
+            succeeded ? ToolTipIcon.Info : ToolTipIcon.Warning);
+
         _ = Task.Run(() =>
         {
             if (succeeded) Ui.Info("RemKeys", text);
             else Ui.Error("RemKeys", text);
         });
     }
-
 
     private void OnStatusChanged()
     {

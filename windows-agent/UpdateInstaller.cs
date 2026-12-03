@@ -200,6 +200,10 @@ public static class UpdateInstaller
 
         log.LogInformation("Apply: {From} → {To} in \"{Dir}\".", fromVersion, toVersion, installDir);
 
+        // A result from an earlier update that nobody read must not be what the
+        // restarted tray finds first: it would report the wrong build.
+        try { File.Delete(ResultPath(installDir)); } catch { /* the tray's version check covers it */ }
+
         var serviceInstalled = ServiceSetup.IsInstalled();
         var backupDir = Path.Combine(UpdateRoot(installDir), BackupFolderName);
         var copied = new List<(string Relative, bool HadOriginal)>();

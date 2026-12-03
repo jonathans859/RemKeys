@@ -249,8 +249,14 @@ Sparkle for a .NET worker.
   `MessageBox`, including the reason for a rollback. The file is written
   only after the health check, so it never exists yet when that tray
   starts. The tray keeps looking for it for three minutes; a single look at
-  startup missed it on the first real update. Results older than 30
-  minutes are ignored, in case an unelevated tray can't delete the file.
+  startup missed it on the first real update. It only takes a result about
+  its own build (an update to it, or a rollback to it), and the apply step
+  deletes any unread result before it starts; otherwise one left over from
+  an earlier update gets reported instead. Results older than 30 minutes are
+  ignored, in case an unelevated tray can't delete the file. The dialog is
+  topmost and asks for the foreground, but Windows rarely gives focus to a
+  process that started in the background, so the result is also a
+  notification, which NVDA reads either way.
 - **First install:** an agent from before the updater has none, so it needs one
   last manual install. The zip on `windows-updates` is that download.
 

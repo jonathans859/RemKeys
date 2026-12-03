@@ -483,17 +483,33 @@ public static class ServiceSetup
 /// </summary>
 internal static class Ui
 {
-    public static void Info(string title, string text) => Show(title, text, MessageBoxIcon.Information);
+    private const uint MB_ICONERROR = 0x10;
+    private const uint MB_ICONINFORMATION = 0x40;
+    private const uint MB_SETFOREGROUND = 0x10000;
+    private const uint MB_TOPMOST = 0x40000;
 
-    public static void Error(string title, string text) => Show(title, text, MessageBoxIcon.Error);
+    public static void Info(string title, string text) => Show(title, text, MB_ICONINFORMATION);
 
-    private static void Show(string title, string text, MessageBoxIcon icon)
+    public static void Error(string title, string text) => Show(title, text, MB_ICONERROR);
+
+    /// <summary>
+    /// Topmost, and asking to come to the foreground. These dialogs often come
+    /// from a process nobody clicked on (after an update, the restarted tray),
+    /// which Windows' focus-stealing rules leave behind other windows, where a
+    /// screen reader never reaches it. Windows may still refuse the focus, so
+    /// anything that matters is also said in a notification by the caller.
+    /// The WinForms MessageBox can't pass these flags, hence user32 directly.
+    /// </summary>
+    private static void Show(string title, string text, uint icon)
     {
         // Own STA thread: these processes have no message loop of their own,
         // and MessageBox on a pooled MTA thread is unreliable.
-        var thread = new Thread(() => MessageBox.Show(text, title, MessageBoxButtons.OK, icon));
+        var thread = new Thread(() => MessageBoxW(IntPtr.Zero, text, title, icon | MB_SETFOREGROUND | MB_TOPMOST));
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
 }

@@ -77,18 +77,34 @@ public sealed class UpdateService : BackgroundService
     {
         var installDir = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         var deadline = DateTime.UtcNow + ResultWatchTime;
+        var loggedStale = false;
         try
         {
             while (DateTime.UtcNow < deadline)
             {
-                if (UpdateInstaller.TakeRecentResult(installDir) is { } result)
+                // Only a result about this very build counts: an update to it,
+                // or a rollback back to it. Anything else is left over from an
+                // earlier update (and deleted, if this process may); keep looking.
+                var result = UpdateInstaller.TakeRecentResult(installDir);
+                if (result is not null)
                 {
-                    _logger.LogInformation("Last update {From} → {To}: {Outcome} {Message}",
-                        result.FromVersion, result.ToVersion,
-                        result.Succeeded ? "installed." : "rolled back.", result.Message);
-                    Volatile.Write(ref _result, result);
-                    ResultReady?.Invoke();
-                    return;
+                    var aboutThisBuild = (result.Succeeded ? result.ToVersion : result.FromVersion)
+                        == AgentVersion.Version;
+                    if (aboutThisBuild)
+                    {
+                        _logger.LogInformation("Last update {From} → {To}: {Outcome} {Message}",
+                            result.FromVersion, result.ToVersion,
+                            result.Succeeded ? "installed." : "rolled back.", result.Message);
+                        Volatile.Write(ref _result, result);
+                        ResultReady?.Invoke();
+                        return;
+                    }
+                    if (!loggedStale)
+                    {
+                        _logger.LogInformation("Ignored a stale update result ({From} → {To}).",
+                            result.FromVersion, result.ToVersion);
+                        loggedStale = true;
+                    }
                 }
                 await Task.Delay(ResultPollInterval, stoppingToken);
             }
