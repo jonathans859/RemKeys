@@ -25,6 +25,14 @@ switch (mode.Role)
         return UpdateInstaller.Progress(mode);
 }
 
+// TEMPORARY, build 116 only: a deliberately broken build to test the updater's
+// rollback on hardware. Every long-running mode exits at once; the update verbs
+// above still work, so the apply step installs it, sees it not stay up, and
+// puts the previous build back. Removed again in the very next commit.
+new FileLoggerProvider(string.Empty, mode.LogTag).CreateLogger("Program")
+    .LogError("Deliberately broken build (rollback test): exiting at startup.");
+return 3;
+
 // Anchor the content root to the exe's folder: the logon scheduled task and
 // the SCM both start processes in C:\Windows\System32, and the default content
 // root (current directory) would make the host miss the appsettings.json that
