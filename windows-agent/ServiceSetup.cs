@@ -157,7 +157,7 @@ public static class ServiceSetup
 
     // ---- Uninstall -------------------------------------------------------
 
-    public static int Uninstall()
+    public static int Uninstall(AgentMode mode)
     {
         var exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe))
@@ -185,8 +185,7 @@ public static class ServiceSetup
 
         // Restart it so the tray process notices the service is gone and comes
         // back up as a full agent rather than a tray client.
-        Run("schtasks", "/End", "/TN", TaskName);
-        Run("schtasks", "/Run", "/TN", TaskName);
+        RestartLogonTask(mode.WaitForPid);
 
         Ui.Info("RemKeys",
             "Lock screen support is off.\r\n\r\n" +
@@ -214,7 +213,7 @@ public static class ServiceSetup
     /// restarted too, so the tray's menu shows the new value instead of the
     /// one it read when it started.
     /// </summary>
-    public static int SetPeerAccess(PeerAccess access)
+    public static int SetPeerAccess(PeerAccess access, int waitForPid = 0)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
 
@@ -241,8 +240,7 @@ public static class ServiceSetup
         }
 
         // Bring the tray back with fresh config; it reads the same file.
-        Run("schtasks", "/End", "/TN", TaskName);
-        Run("schtasks", "/Run", "/TN", TaskName);
+        RestartLogonTask(waitForPid);
 
         if (!restarted) return 1;
 
@@ -427,6 +425,41 @@ public static class ServiceSetup
             error = ex.Message;
             return false;
         }
+    }
+
+    /// <summary>
+    /// End the logon task and start it again, so that it really does come back.
+    ///
+    /// <c>schtasks /End</c> returns before the process has exited. Starting the
+    /// task straight away let the new process see the old one's single-instance
+    /// mutex and exit, and then the old one finished exiting: no agent and no
+    /// tray at all (seen on hardware when turning lock-screen support off). So
+    /// this waits for the old process, by the pid the tray passed, or for two
+    /// seconds when started from a batch file with none. Then it checks that
+    /// the task is actually running, and starts it again if not.
+    /// </summary>
+    private static void RestartLogonTask(int oldPid)
+    {
+        Run("schtasks", "/End", "/TN", TaskName);
+        if (oldPid > 0) WaitForProcessExit(oldPid, TimeSpan.FromSeconds(15));
+        else Thread.Sleep(2000);
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            Run("schtasks", "/Run", "/TN", TaskName);
+            Thread.Sleep(3000);
+            if (IsLogonTaskRunning()) return;
+        }
+    }
+
+    /// <summary>Whether Task Scheduler counts the logon task as running.</summary>
+    private static bool IsLogonTaskRunning()
+    {
+        // CSV: "TaskName","Next Run Time","Status". The status word is
+        // localized, so this asks PowerShell for the State enum instead.
+        var result = Run("powershell", "-NoProfile", "-NonInteractive", "-Command",
+            $"(Get-ScheduledTask -TaskName '{TaskName}').State");
+        return result.ExitCode == 0 && result.Output.Trim().Equals("Running", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void WaitForProcessExit(int pid, TimeSpan timeout)

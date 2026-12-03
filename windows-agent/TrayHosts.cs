@@ -224,7 +224,9 @@ public sealed class ServiceClientTrayHost : ITrayHost
         // just the signed-in user — so this one does prompt.
         var startInfo = new ProcessStartInfo(exe)
         {
-            Arguments = "--uninstall-service",
+            // Its own pid, so the uninstaller can wait for this process to be
+            // gone before restarting the logon task (see ServiceSetup.RestartLogonTask).
+            Arguments = $"--uninstall-service --wait-pid {Environment.ProcessId}",
             UseShellExecute = true,
             Verb = "runas",
         };
@@ -315,7 +317,7 @@ public sealed class ServicePeerPolicy : ITrayPeerPolicy
 
         var startInfo = new ProcessStartInfo(exe)
         {
-            Arguments = $"--set-access {PeerAccessPolicy.Canonical(value)}",
+            Arguments = $"--set-access {PeerAccessPolicy.Canonical(value)} --wait-pid {Environment.ProcessId}",
             UseShellExecute = true,
             Verb = "runas",
         };

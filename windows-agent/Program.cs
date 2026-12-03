@@ -14,9 +14,9 @@ switch (mode.Role)
     case AgentRole.InstallService:
         return ServiceSetup.Install(mode);
     case AgentRole.UninstallService:
-        return ServiceSetup.Uninstall();
+        return ServiceSetup.Uninstall(mode);
     case AgentRole.SetPeerAccess:
-        return ServiceSetup.SetPeerAccess(mode.Access);
+        return ServiceSetup.SetPeerAccess(mode.Access, mode.WaitForPid);
     case AgentRole.StageUpdate:
         return UpdateInstaller.Stage();
     case AgentRole.ApplyUpdate:
