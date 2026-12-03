@@ -63,6 +63,11 @@ public static class UpdateInstaller
             return 1;
         }
 
+        // Up at once, while this process still has the focus the user's click
+        // gave it; everything below reports through it.
+        using var window = new UpdateProgressWindow(
+            "Downloading the RemKeys agent update. This takes a few seconds.");
+
         UpdateManifest manifest;
         string stagedExe;
         try
@@ -75,7 +80,7 @@ public static class UpdateInstaller
             {
                 log.LogInformation("Stage: feed offers build {Build}, this is {Current}; nothing to do.",
                     manifest.Build, currentBuild);
-                Ui.Info("RemKeys", $"You already have the newest RemKeys agent (build {currentBuild}).");
+                window.ShowResult($"You already have the newest RemKeys agent (build {currentBuild}).", isError: false);
                 return 0;
             }
 
@@ -112,17 +117,43 @@ public static class UpdateInstaller
         catch (Exception ex)
         {
             log.LogError(ex, "Stage failed.");
-            Ui.Error("RemKeys",
-                "The update could not be downloaded, so nothing was changed.\r\n\r\n" + Describe(ex));
+            window.ShowResult(
+                "The update could not be downloaded, so nothing was changed.\r\n\r\n" + Describe(ex), isError: true);
             return 1;
+        }
+
+        // The new build's progress window takes over before the update starts.
+        // It runs from the staging folder, so it outlives this process and
+        // every agent process the update stops. It is allowed to take the
+        // focus from this window, and this window waits for it to be up.
+        Process? progress = null;
+        try
+        {
+            var start = new ProcessStartInfo(stagedExe) { UseShellExecute = false };
+            start.ArgumentList.Add("--update-progress");
+            start.ArgumentList.Add("--install-dir");
+            start.ArgumentList.Add(installDir);
+            progress = Process.Start(start);
+            if (progress is not null)
+            {
+                UpdateProgressWindow.AllowFocus(progress.Id);
+                progress.WaitForInputIdle(10_000);
+            }
+        }
+        catch (Exception ex)
+        {
+            // The update works without it; the tray reports the result instead.
+            log.LogWarning("Stage: the progress window did not start: {Message}", ex.Message);
         }
 
         var registered = RegisterAndStartApplyTask(stagedExe, installDir, out var output);
         if (!registered)
         {
             log.LogError("Stage: could not start the update task: {Output}", output);
-            Ui.Error("RemKeys",
-                "The update was downloaded but could not be started, so nothing was changed.\r\n\r\n" + output);
+            try { progress?.Kill(); } catch { /* already gone */ }
+            window.ShowResult(
+                "The update was downloaded but could not be started, so nothing was changed.\r\n\r\n" + output,
+                isError: true);
             return 1;
         }
 
@@ -485,6 +516,57 @@ public static class UpdateInstaller
         log.LogInformation("Apply: restored {Count} files.", copied.Count);
     }
 
+    // ---- Progress (the new build, from the staging folder) ---------------
+
+    private static readonly TimeSpan ProgressTimeout = TimeSpan.FromMinutes(4);
+
+    /// <summary>
+    /// Hold the focus while the apply task works, then say how it went. The
+    /// result it waits for is the one about this build: written after an
+    /// update to it, or after a rollback from it. If the user closes the
+    /// window first, the result stays on disk for the restarted tray instead.
+    /// </summary>
+    public static int Progress(AgentMode mode)
+    {
+        var installDir = TrimDir(mode.InstallDir);
+        var options = LoadOptions(installDir);
+        var target = AgentVersion.Version;
+
+        using var window = new UpdateProgressWindow(
+            $"Installing RemKeys agent {target}.\r\n\r\n" +
+            "The agent restarts, so the tray icon disappears and a connected keyboard is cut off for a few " +
+            "seconds. This window tells you when it is done.");
+
+        var deadline = DateTime.UtcNow + ProgressTimeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (window.ClosedByUser) return 0;
+
+            var result = ReadResult(installDir);
+            if (result is not null && result.ToVersion == target)
+            {
+                try { File.Delete(ResultPath(installDir)); } catch { /* the tray's version check covers it */ }
+                window.ShowResult(DescribeResult(result, options, installDir), isError: !result.Succeeded);
+                return result.Succeeded ? 0 : 1;
+            }
+            Thread.Sleep(500);
+        }
+
+        window.ShowResult(
+            "The update has not reported back after four minutes, so it is not known whether it worked.\r\n\r\n" +
+            "Details are in the log: " + FileLoggerProvider.CurrentPath(options.LogDirectory, installDir),
+            isError: true);
+        return 1;
+    }
+
+    /// <summary>The words for an update's outcome, the same wherever it is shown.</summary>
+    public static string DescribeResult(UpdateResult result, RemKeysOptions options, string installDir) =>
+        result.Succeeded
+            ? $"The RemKeys agent was updated to {result.ToVersion}."
+            : $"The RemKeys agent could not be updated to {result.ToVersion}, so {result.FromVersion} was " +
+              "put back and is running.\r\n\r\n" + result.Message + "\r\n\r\n" +
+              "Details are in the log: " + FileLoggerProvider.CurrentPath(options.LogDirectory, installDir);
+
     // ---- Result --------------------------------------------------------
 
     private static void WriteResult(string installDir, UpdateResult result, ILogger log)
@@ -493,7 +575,11 @@ public static class UpdateInstaller
         {
             var path = ResultPath(installDir);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(result));
+            // Written aside and moved into place, so a reader polling for it
+            // never sees half a file.
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(result));
+            File.Move(temp, path, overwrite: true);
         }
         catch (Exception ex)
         {
@@ -510,16 +596,24 @@ public static class UpdateInstaller
     public static UpdateResult? TakeRecentResult(string installDir)
     {
         var path = ResultPath(installDir);
+        if (!File.Exists(path)) return null;
+        var result = ReadResult(installDir);
+        try { File.Delete(path); } catch { /* the age limit covers it */ }
+        if (result is null || DateTimeOffset.Now - result.Finished > TimeSpan.FromMinutes(30)) return null;
+        return result;
+    }
+
+    /// <summary>The result file as it is, without deleting it, or null.</summary>
+    private static UpdateResult? ReadResult(string installDir)
+    {
         try
         {
-            if (!File.Exists(path)) return null;
-            var result = JsonSerializer.Deserialize<UpdateResult>(File.ReadAllText(path));
-            try { File.Delete(path); } catch { /* the age limit covers it */ }
-            if (result is null || DateTimeOffset.Now - result.Finished > TimeSpan.FromMinutes(30)) return null;
-            return result;
+            var path = ResultPath(installDir);
+            return File.Exists(path) ? JsonSerializer.Deserialize<UpdateResult>(File.ReadAllText(path)) : null;
         }
         catch
         {
+            // Absent, or caught half-written; the next look gets it.
             return null;
         }
     }

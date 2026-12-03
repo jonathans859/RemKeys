@@ -333,8 +333,9 @@ public sealed class TrayIconService : IHostedService
             $"You have {AgentVersion.Version}.\r\n\r\n" +
             whatsNew +
             $"{restarts}, so a connected iPhone, iPad or Mac is cut off for a few seconds and then " +
-            "reconnects by itself. The tray icon disappears while the update is installed, and RemKeys " +
-            "tells you when it is back. If the new build does not start, the current one is put back.\r\n\r\n" +
+            "reconnects by itself. The tray icon disappears while the update is installed; a small " +
+            "RemKeys update window stays open meanwhile and tells you when it is done. If the new build " +
+            "does not start, the current one is put back.\r\n\r\n" +
             "Windows may ask for administrator permission.",
             "RemKeys", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer != DialogResult.Yes) return;
@@ -367,9 +368,8 @@ public sealed class TrayIconService : IHostedService
             return;
         }
 
-        _icon?.ShowBalloonTip(10_000, "RemKeys agent update",
-            $"Downloading build {manifest.Build}. RemKeys tells you when it is installed.",
-            ToolTipIcon.Info);
+        // Nothing more from here: the stager's own window says it is
+        // downloading, and has the focus to say it in.
     }
 
     /// <summary>
@@ -385,16 +385,14 @@ public sealed class TrayIconService : IHostedService
         if (result is null) return;
 
         var succeeded = result.Succeeded;
-        var text = succeeded
-            ? $"The RemKeys agent was updated to {result.ToVersion}."
-            : $"The RemKeys agent could not be updated to {result.ToVersion}, so {result.FromVersion} was " +
-              "put back and is running.\r\n\r\n" + result.Message + "\r\n\r\n" +
-              "Details are in the log: " + FileLoggerProvider.CurrentPath(_options.LogDirectory);
+        var text = UpdateInstaller.DescribeResult(result, _options,
+            Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
 
-        // Said twice on purpose. Windows usually won't let a process that just
-        // started in the background take the focus, so the dialog can open
-        // behind other windows where a screen reader never meets it; the
-        // notification is read out either way.
+        // Only reached when the update's own progress window didn't report
+        // (see UpdateService). Said twice on purpose: Windows won't let this
+        // process, started in the background, take the focus, so the dialog
+        // opens behind other windows; the notification is the part that is
+        // read out, when Windows shows it.
         _icon?.ShowBalloonTip(10_000, "RemKeys agent update",
             succeeded
                 ? $"Updated to {result.ToVersion}."

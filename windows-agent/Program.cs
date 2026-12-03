@@ -21,6 +21,8 @@ switch (mode.Role)
         return UpdateInstaller.Stage();
     case AgentRole.ApplyUpdate:
         return UpdateInstaller.Apply(mode);
+    case AgentRole.UpdateProgress:
+        return UpdateInstaller.Progress(mode);
 }
 
 // Anchor the content root to the exe's folder: the logon scheduled task and

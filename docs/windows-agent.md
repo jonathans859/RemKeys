@@ -14,7 +14,7 @@ One exe, several modes (`AgentMode.cs`):
 | `--helper --desktop <name>` | a per-desktop injector |
 | `--install-service` / `--uninstall-service` | one-shot mode switchers |
 | `--set-access <Tailscale\|LocalNetwork\|Any>` | one-shot peer-policy writer |
-| `--stage-update` / `--apply-update --install-dir <dir>` | the two update steps (see "Updates") |
+| `--stage-update` / `--apply-update --install-dir <dir>` / `--update-progress --install-dir <dir>` | the update steps and the window that reports them (see "Updates") |
 
 **Default install: a logon scheduled task in the user's session, and the injecting
 process is NEVER a session 0 service** (`install-agent.bat` /
@@ -244,19 +244,31 @@ Sparkle for a .NET worker.
   later run as LocalSystem, so it must be no more writable than the exe it
   replaces.
 - **Reporting:** LocalSystem can't show anything, so step 2 writes
-  `update\last-result.json`. The tray that comes back (the new build, or the
-  old one after a rollback) reads it once and says what happened in a
-  `MessageBox`, including the reason for a rollback. The file is written
-  only after the health check, so it never exists yet when that tray
-  starts. The tray keeps looking for it for three minutes; a single look at
-  startup missed it on the first real update. It only takes a result about
-  its own build (an update to it, or a rollback to it), and the apply step
-  deletes any unread result before it starts; otherwise one left over from
-  an earlier update gets reported instead. Results older than 30 minutes are
-  ignored, in case an unelevated tray can't delete the file. The dialog is
-  topmost and asks for the foreground, but Windows rarely gives focus to a
-  process that started in the background, so the result is also a
-  notification, which NVDA reads either way.
+  `update\last-result.json` (atomically: written aside, then moved in).
+  It does so only after the health check, and it first deletes any unread
+  result from an earlier update, which would otherwise get reported in its
+  place.
+- **Who says it: the progress window, because of focus.** Windows only
+  gives the focus to a process the user just started. The agent that comes
+  back was started in the background by the apply task, so a dialog of its
+  own opened behind other windows and NVDA never read it (this happened on
+  the first real updates, even with `MB_SETFOREGROUND`/`MB_TOPMOST`). So the
+  stager, which the user's click started, opens a "Downloading…" window at
+  once. Once the build is staged, it starts the **new** exe with
+  `--update-progress` from the staging folder, allows it the foreground
+  (`AllowSetForegroundWindow`), and waits for it to be up before starting
+  the apply task. That window ("Installing… this window tells you when it is
+  done") outlives the update, because it isn't in the install folder. It
+  waits for the result about its own build and shows it in a message box it
+  owns, so the box gets the focus. Each window's text is set once: NVDA
+  doesn't read a change to text that already has the focus, so each stage
+  is a new window.
+- **Fallback:** if the progress window was closed or never started, the
+  restarted tray reports the result instead. It looks after 45 s and then
+  until 5 minutes, takes only a result about its own build, and says it as a
+  notification plus a dialog that probably opens unfocused. Results older
+  than 30 minutes are ignored, in case an unelevated tray can't delete the
+  file.
 - **First install:** an agent from before the updater has none, so it needs one
   last manual install. The zip on `windows-updates` is that download.
 

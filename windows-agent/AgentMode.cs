@@ -61,6 +61,14 @@ public enum AgentRole
     /// swapping itself into the install folder.
     /// </summary>
     ApplyUpdate,
+
+    /// <summary>
+    /// <c>--update-progress --install-dir &lt;folder&gt;</c>: the new build, run
+    /// from its staging folder by the stager, showing a small window that
+    /// holds the focus while the update runs and then says how it went. See
+    /// <see cref="UpdateProgressWindow"/>.
+    /// </summary>
+    UpdateProgress,
 }
 
 /// <summary>The two desktops of an interactive window station that matter here.</summary>
@@ -141,6 +149,9 @@ public sealed class AgentMode
                 case "--apply-update":
                     role = AgentRole.ApplyUpdate;
                     break;
+                case "--update-progress":
+                    role = AgentRole.UpdateProgress;
+                    break;
                 case "--install-dir":
                     if (i + 1 < args.Length) installDir = args[++i];
                     break;
@@ -183,7 +194,7 @@ public sealed class AgentMode
         AgentRole.InstallService => "install",
         AgentRole.UninstallService => "uninstall",
         AgentRole.SetPeerAccess => "set-access",
-        AgentRole.StageUpdate or AgentRole.ApplyUpdate => "update",
+        AgentRole.StageUpdate or AgentRole.ApplyUpdate or AgentRole.UpdateProgress => "update",
         _ => "agent",
     };
 }

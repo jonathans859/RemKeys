@@ -24,12 +24,16 @@ public sealed class UpdateService : BackgroundService
     private UpdateManifest? _available;
 
     /// <summary>
-    /// How long after startup to keep looking for an update's result. The
-    /// apply step starts this process first and writes the result only after
-    /// watching it stay up for several seconds, so the file never exists yet
-    /// when this process starts.
+    /// When to look for an update's result. The apply step starts this process
+    /// first and writes the result only after watching it stay up for several
+    /// seconds, so the file never exists yet when this process starts. The
+    /// first look is late on purpose: the update's own progress window
+    /// normally reports the result (it has the focus, which this process
+    /// can't get), and this is the fallback for when it didn't, for example
+    /// because the user closed it.
     /// </summary>
-    private static readonly TimeSpan ResultWatchTime = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan ResultFirstLook = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan ResultWatchTime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ResultPollInterval = TimeSpan.FromSeconds(2);
 
     private UpdateResult? _result;
@@ -80,6 +84,7 @@ public sealed class UpdateService : BackgroundService
         var loggedStale = false;
         try
         {
+            await Task.Delay(ResultFirstLook, stoppingToken);
             while (DateTime.UtcNow < deadline)
             {
                 // Only a result about this very build counts: an update to it,

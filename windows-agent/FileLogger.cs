@@ -42,8 +42,8 @@ public sealed class FileLoggerProvider : ILoggerProvider
             : configured;
 
     /// <summary>Full path of the file today's lines go to.</summary>
-    public static string CurrentPath(string configured) =>
-        Path.Combine(ResolveDirectory(configured), $"remkeys-{DateTime.Now:yyyy-MM-dd}.log");
+    public static string CurrentPath(string configured, string? baseDirectory = null) =>
+        Path.Combine(ResolveDirectory(configured, baseDirectory), $"remkeys-{DateTime.Now:yyyy-MM-dd}.log");
 
     public ILogger CreateLogger(string categoryName) => new FileLogger(this, categoryName);
 
