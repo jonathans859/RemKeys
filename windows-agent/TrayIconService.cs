@@ -98,6 +98,7 @@ public sealed class TrayIconService : IHostedService
             _marshal = marshal;
             _status.Changed += OnStatusChanged;
             _updates.Found += OnUpdateFound;
+            _updates.ResultReady += OnUpdateResultReady;
             UpdateTexts();
             if (_updates.Available is { } known) ShowAvailable(known);
             ReportLastUpdate();
@@ -376,9 +377,11 @@ public sealed class TrayIconService : IHostedService
     /// missed, and after a rollback the reason matters. Its own thread, so the
     /// tray keeps working underneath it.
     /// </summary>
+    private void OnUpdateResultReady() => Post(ReportLastUpdate);
+
     private void ReportLastUpdate()
     {
-        var result = _updates.LastResult;
+        var result = _updates.TakeResult();
         if (result is null) return;
 
         var succeeded = result.Succeeded;
@@ -429,6 +432,7 @@ public sealed class TrayIconService : IHostedService
     {
         _status.Changed -= OnStatusChanged;
         _updates.Found -= OnUpdateFound;
+        _updates.ResultReady -= OnUpdateResultReady;
         var marshal = _marshal;
         if (marshal is not null && marshal.IsHandleCreated)
         {

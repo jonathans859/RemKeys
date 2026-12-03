@@ -246,7 +246,10 @@ Sparkle for a .NET worker.
 - **Reporting:** LocalSystem can't show anything, so step 2 writes
   `update\last-result.json`. The tray that comes back (the new build, or the
   old one after a rollback) reads it once and says what happened in a
-  `MessageBox`, including the reason for a rollback. Results older than 30
+  `MessageBox`, including the reason for a rollback. The file is written
+  only after the health check, so it never exists yet when that tray
+  starts. The tray keeps looking for it for three minutes; a single look at
+  startup missed it on the first real update. Results older than 30
   minutes are ignored, in case an unelevated tray can't delete the file.
 - **First install:** an agent from before the updater has none, so it needs one
   last manual install. The zip on `windows-updates` is that download.

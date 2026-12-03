@@ -9,7 +9,8 @@ namespace RemKeysAgent;
 /// connected keyboard for a few seconds. That is the user's call to make.
 ///
 /// Also picks up the outcome of an update that just finished, which the apply
-/// step (running as LocalSystem, with no way to show anything) left on disk.
+/// step (running as LocalSystem, with no way to show anything) leaves on disk
+/// a few seconds after this process starts.
 /// </summary>
 public sealed class UpdateService : BackgroundService
 {
@@ -22,18 +23,21 @@ public sealed class UpdateService : BackgroundService
     private readonly object _gate = new();
     private UpdateManifest? _available;
 
+    /// <summary>
+    /// How long after startup to keep looking for an update's result. The
+    /// apply step starts this process first and writes the result only after
+    /// watching it stay up for several seconds, so the file never exists yet
+    /// when this process starts.
+    /// </summary>
+    private static readonly TimeSpan ResultWatchTime = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan ResultPollInterval = TimeSpan.FromSeconds(2);
+
+    private UpdateResult? _result;
+
     public UpdateService(IOptions<RemKeysOptions> options, ILogger<UpdateService> logger)
     {
         _options = options.Value;
         _logger = logger;
-        LastResult = UpdateInstaller.TakeRecentResult(
-            Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
-        if (LastResult is not null)
-        {
-            _logger.LogInformation("Last update {From} → {To}: {Outcome} {Message}",
-                LastResult.FromVersion, LastResult.ToVersion,
-                LastResult.Succeeded ? "installed." : "rolled back.", LastResult.Message);
-        }
     }
 
     /// <summary>
@@ -48,15 +52,54 @@ public sealed class UpdateService : BackgroundService
         get { lock (_gate) { return _available; } }
     }
 
-    /// <summary>The result of the update that ended just before this process
-    /// started, read once, or null.</summary>
-    public UpdateResult? LastResult { get; }
+    /// <summary>
+    /// Raised once if an update that restarted this process left a result.
+    /// Raised on a pool thread. The handler calls <see cref="TakeResult"/>.
+    /// </summary>
+    public event Action? ResultReady;
+
+    /// <summary>
+    /// The result of the update that just restarted this process, handed out
+    /// once. The tray calls this when it starts and again on
+    /// <see cref="ResultReady"/>, so the result is shown however the two
+    /// threads race, and never twice.
+    /// </summary>
+    public UpdateResult? TakeResult() => Interlocked.Exchange(ref _result, null);
 
     /// <summary>This build's number, or null for a build that doesn't update (dev).</summary>
     public static int? CurrentBuild =>
         UpdateFeed.TryParseBuild(AgentVersion.Version, out var build) ? build : null;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(WatchForResultAsync(stoppingToken), CheckPeriodicallyAsync(stoppingToken));
+
+    private async Task WatchForResultAsync(CancellationToken stoppingToken)
+    {
+        var installDir = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        var deadline = DateTime.UtcNow + ResultWatchTime;
+        try
+        {
+            while (DateTime.UtcNow < deadline)
+            {
+                if (UpdateInstaller.TakeRecentResult(installDir) is { } result)
+                {
+                    _logger.LogInformation("Last update {From} → {To}: {Outcome} {Message}",
+                        result.FromVersion, result.ToVersion,
+                        result.Succeeded ? "installed." : "rolled back.", result.Message);
+                    Volatile.Write(ref _result, result);
+                    ResultReady?.Invoke();
+                    return;
+                }
+                await Task.Delay(ResultPollInterval, stoppingToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutting down.
+        }
+    }
+
+    private async Task CheckPeriodicallyAsync(CancellationToken stoppingToken)
     {
         if (CurrentBuild is null || !_options.CheckForUpdates) return;
 
